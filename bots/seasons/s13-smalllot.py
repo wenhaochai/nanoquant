@@ -1,0 +1,1163 @@
+"""v137: Tapered Deep Trench (44 lvl) + Zero Long Lean + Merton Strong Short Lean + CRRA sigma."""
+from __future__ import annotations
+from collections import deque
+import math
+from operator import mul as _MUL
+import numpy as np
+from scipy.special import ndtr
+
+_EXP = math.exp
+_INV_SQRT2PI = 1.0 / math.sqrt(2.0 * math.pi)
+_GL_X = np.array([0.3225476896193923, 1.7457611011583465, 4.536620296921128, 9.395070912301133], dtype=np.float64)
+_GL_W = np.array([0.6031541043416336, 0.3574186924377997, 0.0388879085150054, 0.0005392947055613], dtype=np.float64)
+_GL_W_M = _GL_W * _INV_SQRT2PI
+# rows of the state: mu_F, mu_L, pFF, pFL, pLL, s^2, ones; rows of the result: mu, cF, cL, var at the 4 nodes
+_BASIS = np.zeros((16, 7), dtype=np.float64)
+_BASIS[0:4, 0] = 1.0; _BASIS[0:4, 1] = _GL_X
+_BASIS[4:8, 2] = 1.0; _BASIS[4:8, 3] = _GL_X
+_BASIS[8:12, 3] = 1.0; _BASIS[8:12, 4] = _GL_X
+_BASIS[12:16, 2] = 1.0; _BASIS[12:16, 3] = 2.0 * _GL_X; _BASIS[12:16, 4] = _GL_X * _GL_X; _BASIS[12:16, 5] = 1.0
+# node sums: probability, two first moments, three second moments
+_NODES = np.zeros((6, 24), dtype=np.float64)
+_NODES[0, 0:4] = _GL_W
+for _r in range(1, 6):
+    _NODES[_r, 4 * _r:4 * _r + 4] = _GL_W_M
+_DOT = np.dot; _NMUL = np.multiply; _NADD = np.add; _NSUB = np.subtract; _NDIV = np.divide; _NSQRT = np.sqrt; _NEXP = np.exp
+_SCALES = (3, 12, 50, 200, 800)
+_INV_SQRT_SCALES = tuple(1.0 / math.sqrt(h) for h in _SCALES)
+_INV_SCALES = tuple(1.0 / h for h in _SCALES)
+_SHORT_ALPHA = 0.55
+_WEIGHT = 0.67
+_TOP = 10
+_KEEP = math.exp(-12.0)      # models below this share of the best one are dropped
+
+
+def _log_pts(lo: float, hi: float, n: int):
+    llo, lhi = math.log(lo), math.log(hi)
+    return [math.exp(llo + (i + 0.5) / n * (lhi - llo)) for i in range(n)]
+
+
+def _rival_side(px, qt, lv, whole=False):
+    """Best rival price and size, and the depth curve, own lots taken off. Stops at 180 lots."""
+    total = 0
+    p0 = None
+    q0 = 0
+    o0 = o1 = o2 = 0.0
+    i = 0
+    get = lv.get
+    last = 0
+    for p, q in zip(px, qt):
+        q -= get(p, 0)
+        if q <= 0:
+            continue
+        if p0 is None:
+            p0 = p; q0 = q
+        last = p
+        total += q
+        if total >= 10:
+            d = p - p0
+            v = 7.0 if d > 7 else (-7.0 if d < -7 else float(d))
+            if i == 0:
+                o0 = v; i = 1
+            if i == 1 and total >= 36:
+                o1 = v; i = 2
+            if i == 2 and total >= 90:
+                o2 = v; i = 3
+            if i == 3 and total >= 180:
+                return p0, q0, o0, o1, o2, v
+    if not whole:
+        return None
+    if p0 is None:
+        return None, 0, 0.0, 0.0, 0.0, 0.0
+    dlast = last - p0
+    val = 7.0 if dlast > 7 else (-7.0 if dlast < -7 else float(dlast))
+    if i == 0:
+        return p0, q0, val, val, val, val
+    if i == 1:
+        return p0, q0, o0, val, val, val
+    if i == 2:
+        return p0, q0, o0, o1, val, val
+    return p0, q0, o0, o1, o2, val
+
+
+_W_STAT = np.array((0.12557, -0.016096, 0.055978, -0.17252, 0.017162, -0.062388, -0.013382, -0.043376, 0.084782, -0.17984, -0.014121, -0.10023, 0.10933, 0.62712, 0.089296, 0.085819, 0.11516, -0.24415, 0.11178, 0.20882, 0.25303, 0.28446), dtype=np.float64)
+
+
+class Bot:
+    def __init__(self, **kwargs):
+        self.ready = False
+        self.part = 0.0
+        self.impact, self.speed = 1.65, 1.5
+        self.still = self.jumps = self.danger = 0.0
+
+    def _init_all(self, api) -> None:
+        self.pmin = int(api.price_min)
+        self.pmax = int(api.price_max)
+        self.qmax = int(api.qty_max)
+        self.max_ops = int(api.max_ops)
+        self.max_agg = int(api.max_aggressive_lots)
+        self.bust_level = float(api.bust_level)
+        self.npc_max = int(api.npc_max_lots)
+        self.max_open = 98
+
+        fv0 = float(api.fv0)
+        self.mid = fv0
+        self.fast = fv0
+        self.slow = fv0
+        self.sm = fv0
+        self.med = fv0
+        self.sp = 5.0
+        self.held = 0.0
+        self.short_held = 0.0
+        self.stale = {}
+        self.own = {}
+        self.lvb = {}
+        self.lva = {}
+        self.sent = []
+        self.n_cancel = 0
+        self.prior_b = self.prior_a = None
+        self.hist = []
+
+        self.coeffs = [0.5, 0.16, 0.0, 0.65, 0.0]
+        self.prior = np.diag([8800.0, 19200.0, 10400.0, 1400.0, 11600.0])
+        self.xx = np.zeros((5, 5), dtype=np.float64)
+        self.xy = np.zeros(5, dtype=np.float64)
+        self.prhs = self.prior @ np.array(self.coeffs, dtype=np.float64)
+
+        self.mid_r = fv0
+        self.mids = [fv0] * 5
+        self.signs = [0.0] * 5
+        self.oldpos = 0
+        self.prev_s = 0
+        self.prev_dmid = 0.0
+        self.prev_imb1 = 0.0
+
+        prior = np.zeros(15, dtype=np.float64)
+        prior[:7] = (1.15, 0.12, -0.24, 0.25, 0.15, 0.15, 0.05)
+        self.ac = np.diag([500.0] * 11 + [150.0] * 4)
+        self.cc = self.ac @ prior
+        self.far_y = []
+        self.ac0 = self.ac * 0.005
+        self.cc0 = self.cc * 0.005
+        self.w_fix = np.array((0.049791, -0.0046611, 0.12422, -0.040076, -0.031043, -0.018466, 0.01884, -0.072537, 0.049324, -0.062912, -0.27598, 0.22477, 0.10479, 0.82202, 0.01643, 0.10521, -0.11235, -0.11297, 0.075673, 0.10216, 0.22634, 0.22605), dtype=np.float64)
+        self.w_sh = self.w_fix.copy()
+        self.w_sh[:15] += 0.1904 * prior
+        self.w_sh_list = self.w_sh.tolist()
+
+        self.sh_u = [None] * 23
+        self.sh_m = [0.0] * 23
+        self.predicted = [0.0] * 23
+        self.mae = 1.8
+        self.sh_len = 0
+        self.sh_head = 0
+        self.u_list = []
+        self.y_list = []
+
+        self.g_mid = fv0; self.g_v = 0.7; self.g_8 = 0.6; self.g_last = fv0
+        self.prev_ioc_b = 0.5
+        self.prev_ioc_a = 0.5
+        self.prev_spec_b = None
+        self.prev_spec_a = None
+
+        sigmas = _log_pts(api.sigma_range[0], api.sigma_range[1], 3)
+        ss = _log_pts(api.s_range[0], api.s_range[1], 3)
+        bs = _log_pts(api.b_range[0], api.b_range[1], 2)
+        Ds = _log_pts(api.D_range[0], api.D_range[1], 2)
+        grid = [(sg, s_, b_, D_) for sg in sigmas for s_ in ss for b_ in bs for D_ in Ds]
+        grid.extend((sg, s_, api.b_range[1], api.D_range[0]) for sg in sigmas for s_ in ss)
+        K = len(grid)
+        self.K = K
+        m_sig2 = np.array([g[0] * g[0] for g in grid], dtype=np.float64)
+        m_s = np.array([g[1] for g in grid], dtype=np.float64)
+        m_b = np.array([g[2] for g in grid], dtype=np.float64)
+        m_D = np.array([g[3] for g in grid], dtype=np.float64)
+        m_rho = 1.0 - 2.0 / m_D
+        m_rho2 = m_rho * m_rho
+        self.g_c = np.array([m_sig2, m_b * m_b, m_D * m_sig2])
+        self.g_dec = np.ones((7, K), dtype=np.float64)
+        self.g_dec[1] = m_rho; self.g_dec[3] = m_rho; self.g_dec[4] = m_rho2
+        self.g_add = np.zeros((7, K), dtype=np.float64)
+        self.g_add[2] = m_sig2; self.g_add[4] = (m_b * m_b) * (1.0 - m_rho2)
+        self.g_st = np.zeros((7, K), dtype=np.float64)
+        self.g_st[6] = 1.0
+        self.g_st[0] = fv0; self.g_st[2] = 1e-4; self.g_st[4] = m_b * m_b; self.g_st[5] = m_s * m_s
+        self.g_w = np.full(K, 1.0 / K)
+        self.var_between = 0.0
+        self.last_cash = api.cash; self.last_pos = api.position
+        self.may_self = False
+        self.lob = {}; self.loa = {}
+        self._alloc_gl_bufs(K)
+
+        qbar0 = math.sqrt(api.qbar_range[0] * api.qbar_range[1])
+        self.qbar_min = float(api.qbar_range[0])
+        self.qbar_max = float(api.qbar_range[1])
+        self.q_n = 4.0
+        self.q_s = 4.0 * max(qbar0 - 0.5, 1.0)
+        self.qbar_hat = qbar0
+        self.F_hat = fv0
+        self.prev_F_hat = fv0
+        self.f_ema4 = fv0
+        self.f_ema12 = fv0
+        self.L_hat = 0.0
+        self.l_ema12 = 0.0
+        self.var_F = 100.0
+        self.sig2_hat = 0.5
+        self.b2_hat = 300.0
+        self.Dsig2_hat = 225.0
+
+        self.aux = deque()
+        self.xx_aux = 15000.0
+        self.xy_aux = 0.0
+        self.ready = True
+
+    def _alloc_gl_bufs(self, K: int) -> None:
+        g = np.empty((16, K), dtype=np.float64)
+        self.g_g = g
+        self.g_mu = g[0:4]; self.g_cf = g[4:8]; self.g_cl = g[8:12]; self.g_var = g[12:16]
+        self.g_cc = g[4:12].reshape(2, 4, K)
+        r = np.empty((24, K), dtype=np.float64)
+        self.g_r = r
+        self.g_rm = r[4:12].reshape(2, 4, K); self.g_rv = r[12:20].reshape(2, 4, K)
+        self.g_rfl = r[16:20]; self.g_rll = r[20:24]
+        sc = np.empty((2, 4, K), dtype=np.float64)      # 1/sd and 1/var at the nodes
+        self.g_sc = sc; self.g_isd = sc[0]; self.g_iv = sc[1]
+        h = np.empty((3, 4, K), dtype=np.float64)       # node values of probability, first and second derivative
+        self.g_hf = h.reshape(12 * K); self.g_h0 = h[0]; self.g_h12 = h[1:3]; self.g_mh = h[1]; self.g_vh = h[2]
+        self.g_e = [None]
+        for m in (1, 2, 3):
+            x = np.empty((m, 3, 4, K), dtype=np.float64)
+            w = np.empty(m, dtype=np.float64); e = np.empty((m, 1, 1), dtype=np.float64)
+            self.g_e.append((e, e.reshape(m), w, x.reshape(m, 12 * K), x[:, 0], x[:, 1], x[:, 2]))
+        self.g_d = np.empty((6, K), dtype=np.float64)
+        self.g_d0 = self.g_d[0]; self.g_d1 = self.g_d[1]; self.g_d2 = self.g_d[2]
+        self.g_d12 = self.g_d[1:3]; self.g_dr = self.g_d[1:6]
+        self.g_xx = np.empty((3, K), dtype=np.float64)
+        self.g_xx01 = self.g_xx[0:2]; self.g_xx2 = self.g_xx[2]
+        st = self.g_st
+        self.g_mf = st[0]; self.g_pff = st[2]; self.g_pfl = st[3]; self.g_pll = st[4]
+        self.g_st5 = st[0:5]; self.g_st25 = st[2:5]
+        self.g_inv = np.empty(K, dtype=np.float64)
+
+    def _prune_gl_models(self) -> None:
+        mask = self.g_w >= float(self.g_w.max()) * _KEEP
+        k_new = int(mask.sum())
+        if 1 <= k_new < self.K:
+            self.g_st = np.ascontiguousarray(self.g_st[:, mask])
+            self.g_dec = np.ascontiguousarray(self.g_dec[:, mask])
+            self.g_add = np.ascontiguousarray(self.g_add[:, mask])
+            self.g_c = np.ascontiguousarray(self.g_c[:, mask])
+            self.g_w = np.ascontiguousarray(self.g_w[mask])
+            self.g_w /= self.g_w.sum()
+            self.K = k_new
+            self._alloc_gl_bufs(k_new)
+
+    def _slow_bank(self, t) -> None:
+        """clamps, scaling of the model weights and the slow parameters: every 8th step"""
+        pff = self.g_pff; pll = self.g_pll; pfl = self.g_pfl
+        np.maximum(pff, 1e-4, out=pff)
+        np.maximum(pll, 1e-4, out=pll)
+        lim = 0.999 * np.sqrt(pff * pll)
+        np.minimum(pfl, lim, out=pfl)
+        np.maximum(pfl, -lim, out=pfl)
+        w = self.g_w
+        w /= w.sum()
+        if t >= 400 and (t & 255) == 0 and self.K > 1:
+            self._prune_gl_models()
+            w = self.g_w
+        df = self.g_mf - _DOT(self.g_mf, w)
+        self.var_between = float(_DOT(w, df * df))
+        self.sig2_hat, self.b2_hat, self.Dsig2_hat = _DOT(self.g_c, w).tolist()
+
+    @staticmethod
+    def _drop(oid, own, lv, lo, p) -> None:
+        del own[oid]
+        d = lo[p]
+        q = d.pop(oid)
+        if d: lv[p] -= q
+        else: del lo[p]; del lv[p]
+
+    def _frac_passive(self, d: int, p: int) -> float:
+        spec = self.prev_spec_b if d == 1 else self.prev_spec_a
+        if spec is None:
+            return 0.5
+        first, cap_l, qty, other, cap_s, lot = spec
+        if p < self.pmin or p > self.pmax:
+            return 0.5
+        long_sz = 0
+        jl = (first - p) if d == 1 else (p - first)
+        if 0 <= jl < 44:
+            rem = cap_l - jl * qty
+            if rem > 0:
+                long_sz = round((qty if rem > qty else rem) * _WEIGHT)
+        short_sz = 0
+        js = (other - p) if d == 1 else (p - other)
+        if 0 <= js < 20:
+            rem = cap_s - js * lot
+            if rem > 0:
+                short_sz = round((lot if rem > lot else rem) * _WEIGHT)
+        tot = long_sz + short_sz
+        if tot == 0:
+            return 0.5
+        return short_sz / tot if short_sz > 0 else 0.0
+
+    def _update_gl_bank(self, t, best_bid, best_ask, tr_side, tr_px, tr_qty, mine_tr) -> None:
+        n_tr = len(tr_side)
+        start_idx = 0
+        if n_tr > 0 and mine_tr is not None:
+            agg = [(d, p, q) for d, p, q, a, _o in mine_tr if a]
+            if agg:
+                n_my_agg = len(agg)
+                j = 0
+                for i in range(n_tr):
+                    if (tr_side[i], tr_px[i], tr_qty[i]) == agg[j]:
+                        j += 1
+                        start_idx = i + 1
+                        if j == n_my_agg:
+                            break
+
+        obs_type = 0
+        p1 = float(best_bid) if best_bid is not None else None
+        p2 = float(best_ask) if best_ask is not None else None
+        total_qty = 0
+        is_exact = False
+        if n_tr > start_idx:
+            last_side = tr_side[n_tr - 1]
+            last_px = tr_px[n_tr - 1]
+            total_qty = tr_qty[n_tr - 1]
+            idx = n_tr - 1
+            npc_max = self.npc_max
+            while idx > start_idx:
+                if tr_side[idx - 1] != last_side:
+                    break
+                p_px = tr_px[idx - 1]
+                c_px = tr_px[idx]
+                if (last_side == 1 and p_px > c_px) or (last_side == -1 and p_px < c_px):
+                    break
+                nq = total_qty + tr_qty[idx - 1]
+                if nq > npc_max:
+                    break
+                total_qty = nq
+                idx -= 1
+            if last_side == 1:
+                if best_ask is not None and best_ask < last_px:
+                    obs_type = 0
+                    p1 = float(best_bid) if best_bid is not None else None
+                    p2 = float(best_ask)
+                    total_qty = 0
+                elif total_qty >= npc_max:
+                    obs_type, p1, p2 = 1, float(last_px), None
+                elif best_ask is not None and best_ask == last_px:
+                    obs_type, p1, p2, is_exact = 1, float(last_px), None, True
+                else:
+                    obs_type, p1, p2 = 1, float(last_px), (float(best_ask) if best_ask is not None else None)
+            else:
+                if best_bid is not None and best_bid > last_px:
+                    obs_type = 0
+                    p1 = float(best_bid)
+                    p2 = float(best_ask) if best_ask is not None else None
+                    total_qty = 0
+                elif total_qty >= npc_max:
+                    obs_type, p1, p2 = -1, float(last_px), None
+                elif best_bid is not None and best_bid == last_px:
+                    obs_type, p1, p2, is_exact = -1, float(last_px), None, True
+                else:
+                    obs_type, p1, p2 = -1, float(last_px), (float(best_bid) if best_bid is not None else None)
+
+        st = self.g_st
+        st *= self.g_dec
+        st += self.g_add
+
+        if obs_type != 0 or ((p1 is not None or p2 is not None) and (p1 is None or p2 is None or p1 < p2)):
+            # probability of the observation = c0 + sum(w_e * Phi(edge_e))
+            if obs_type == 0:
+                eps = 0.0001
+                if p1 is None:
+                    c0 = 0.0; edges = (p2,); wts = (1.0,)
+                elif p2 is None:
+                    c0 = 1.0; edges = (p1,); wts = (-1.0,)
+                else:
+                    c0 = 0.0; edges = (p1, p2); wts = (-1.0, 1.0)
+            else:
+                eps = 0.01
+                window = p2 is not None and best_bid is not None and best_ask is not None
+                if obs_type == 1:
+                    c0 = 1.0
+                    r_hat = _EXP(-1.0 / (self.qbar_hat if self.qbar_hat > 1.5 else 1.5)) if (p2 is not None and p2 > p1) else 0.0
+                    if window:
+                        c0 -= r_hat; edges = (p1, best_ask, best_bid); wts = (-1.0, r_hat + 1.0, -1.0)
+                    elif r_hat:
+                        c0 -= r_hat; edges = (p1, p2); wts = (-1.0, r_hat)
+                    else:
+                        edges = (p1,); wts = (-1.0,)
+                else:
+                    c0 = 0.0
+                    r_hat = _EXP(-1.0 / (self.qbar_hat if self.qbar_hat > 1.5 else 1.5)) if (p2 is not None and p2 < p1) else 0.0
+                    if window:
+                        edges = (p1, best_bid, best_ask); wts = (1.0, -r_hat - 1.0, 1.0)
+                    elif r_hat:
+                        edges = (p1, p2); wts = (1.0, -r_hat)
+                    else:
+                        edges = (p1,); wts = (1.0,)
+            m = len(edges)
+            _DOT(_BASIS, st, out=self.g_g)
+            isd = self.g_isd; iv = self.g_iv
+            _NDIV(1.0, self.g_var, out=iv); _NSQRT(iv, out=isd)
+            e, ef, w, xf, cdf, ph, z = self.g_e[m]
+            ef[:] = edges; w[:] = wts
+            _NSUB(e, self.g_mu, out=z)
+            z *= isd
+            _NMUL(z, z, out=ph); ph *= -0.5; _NEXP(ph, out=ph)
+            ndtr(z, out=cdf)
+            z *= ph
+            _DOT(w, xf, out=self.g_hf)
+            h12 = self.g_h12
+            h12 *= self.g_sc
+            r = self.g_r
+            r[0:4] = self.g_h0
+            cc = self.g_cc; rv = self.g_rv
+            _NMUL(self.g_mh, cc, out=self.g_rm)
+            _NMUL(self.g_vh, cc, out=rv)
+            _NMUL(self.g_rfl, self.g_cl, out=self.g_rll)
+            rv *= self.g_cf
+            _DOT(_NODES, r, out=self.g_d)
+            om_eps = 1.0 - eps
+            Z = self.g_d0
+            Z *= om_eps; Z += om_eps * c0 + 0.5 * eps
+            inv = self.g_inv
+            _NDIV(-om_eps, Z, out=inv)
+            dr = self.g_dr
+            dr *= inv
+            _NMUL(self.g_d1, self.g_d12, out=self.g_xx01)
+            _NMUL(self.g_d2, self.g_d2, out=self.g_xx2)
+            st5 = self.g_st5
+            st5 += dr
+            st25 = self.g_st25
+            st25 -= self.g_xx
+            self.g_w *= Z
+
+        if (t & 7) == 0:
+            self._slow_bank(t)
+            st = self.g_st
+        fh, lh, pv, _a, _b, _c, sw = _DOT(st, self.g_w).tolist()
+        sw = 1.0 / sw
+        self.F_hat = fh * sw
+        self.L_hat = lh * sw
+        self.var_F = pv * sw + self.var_between
+
+        if is_exact and total_qty > 0:
+            self.q_n += 1.0
+            self.q_s += (total_qty - 0.5) if total_qty > 1.0 else 0.5
+            qh = self.q_s / self.q_n
+            if qh < self.qbar_min: qh = self.qbar_min
+            elif qh > self.qbar_max: qh = self.qbar_max
+            self.qbar_hat = qh
+
+    def on_step(self, api):
+        t = int(api.step)
+        if t == 1:
+            self._init_all(api)
+            return []
+        if not self.ready:
+            self._init_all(api)
+
+        bk_bp, bk_bq, _n1, bk_ap, bk_aq, _n2 = api.book(_TOP)
+        bk_bp = bk_bp.tolist(); bk_bq = bk_bq.tolist(); bk_ap = bk_ap.tolist(); bk_aq = bk_aq.tolist()
+        best_bid = bk_bp[0] if bk_bp else None
+        best_ask = bk_ap[0] if bk_ap else None
+        _st, tr_px, tr_qty, tr_side = api.new_trades()
+        tr_side = tr_side.tolist()
+        tr_px = tr_px.tolist()
+        tr_qty = tr_qty.tolist()
+        cash = api.cash
+        pos_now = api.position
+        n_my_tr = 0
+        mine_tr = None
+        # with cash and position unchanged only a buy and a sell of the same value can have happened: at least two trades
+        if cash != self.last_cash or pos_now != self.last_pos or len(tr_px) > 1:
+            self.last_cash = cash; self.last_pos = pos_now
+            _st, mt_p, mt_q, mt_d, mt_a, mt_o = api.new_my_trades()
+            n_my_tr = len(mt_p)
+            if n_my_tr:
+                mine_tr = list(zip(mt_d.tolist(), mt_p.tolist(), mt_q.tolist(), mt_a.tolist(), mt_o.tolist()))
+
+        # own resting orders, followed from results, fills and notices; read in full every 128 steps
+        own = self.own; lvb = self.lvb; lva = self.lva; lob = self.lob; loa = self.loa
+        fresh = (t & 127) == 0 or api.last_fault or api.last_truncated
+        if not fresh:
+            sent = self.sent; n0 = self.n_cancel
+            if len(sent) > n0:
+                hit = {r[4] for r in mine_tr if not r[3]} if n_my_tr else ()
+                res = api.last_results()
+                for op, oid, rest in zip(sent[n0:], res[3][n0:].tolist(), res[6][n0:].tolist()):
+                    if rest > 0:
+                        kind = op[0]
+                        p = op[1]
+                        if kind == 'buy':
+                            own[oid] = (1, p)
+                            if p in lob: lob[p][oid] = rest; lvb[p] += rest
+                            else: lob[p] = {oid: rest}; lvb[p] = rest
+                        elif kind == 'sell':
+                            own[oid] = (-1, p)
+                            if p in loa: loa[p][oid] = rest; lva[p] += rest
+                            else: loa[p] = {oid: rest}; lva[p] = rest
+                        else:
+                            o = own.get(oid)
+                            if o is None or oid in hit:
+                                fresh = True
+                                break
+                            p = o[1]
+                            if o[0] == 1: lv = lvb; lo = lob[p]
+                            else: lv = lva; lo = loa[p]
+                            lv[p] += rest - lo[oid]
+                            lo[oid] = rest
+            if n_my_tr and not fresh:
+                for d, p, q, a, oid in mine_tr:
+                    if not a and oid in own:
+                        if d == 1: lv = lvb; lo = lob
+                        else: lv = lva; lo = loa
+                        q0 = lo[p][oid]
+                        if q0 > q: lo[p][oid] = q0 - q; lv[p] -= q
+                        else: self._drop(oid, own, lv, lo, p)
+            if self.may_self and not fresh:
+                for oid in api.new_notices()[1].tolist():
+                    o = own.get(oid)
+                    if o is not None:
+                        if o[0] == 1: self._drop(oid, own, lvb, lob, o[1])
+                        else: self._drop(oid, own, lva, loa, o[1])
+        if fresh:
+            m_all = api.my_orders()
+            own = {}; lvb = {}; lva = {}; lob = {}; loa = {}
+            for oid, d, p, q in zip(m_all.order_id.tolist(), m_all.side.tolist(), m_all.price.tolist(), m_all.remaining.tolist()):
+                own[oid] = (d, p)
+                if d == 1: lv = lvb; lo = lob
+                else: lv = lva; lo = loa
+                if p in lo: lo[p][oid] = q; lv[p] += q
+                else: lo[p] = {oid: q}; lv[p] = q
+            self.own = own; self.lvb = lvb; self.lva = lva; self.lob = lob; self.loa = loa
+
+        side = tr_side[-1] if tr_side else 0
+        if side:
+            touch_after = best_ask if side == 1 else best_bid
+            if touch_after is not None and touch_after != tr_px[-1]:
+                side = 0
+
+        # --- 1. v054 anchored long-horizon core ---
+        mid_raw = 0.5 * (best_bid + best_ask) if (bk_bp and bk_ap) else None
+        mid_v = mid_raw if mid_raw is not None else self.mid
+        lo_m = self.slow - 88.0
+        hi_m = self.slow + 88.0
+        if mid_v < lo_m: mid_v = lo_m
+        elif mid_v > hi_m: mid_v = hi_m
+        dm = mid_v - self.mid
+        if dm > 6.0: dm = 6.0
+        elif dm < -6.0: dm = -6.0
+        self.mid += dm
+        if mid_raw is not None:
+            sp_now = best_ask - best_bid
+            if sp_now < 1.0: sp_now = 1.0
+            elif sp_now > 20.0: sp_now = 20.0
+            self.sp += 0.025 * (sp_now - self.sp)
+
+        mf = self.mid - self.fast
+        if mf > 30.0: mf = 30.0
+        elif mf < -30.0: mf = -30.0
+        self.fast += 1.75 * side + 0.037 * mf
+        self.slow += 0.003 * (self.fast - self.slow)
+        self.sm += 0.045 * (self.mid - self.sm)
+        self.med += 0.012 * (self.fast - self.med)
+
+        z0 = self.fast - self.mid
+        z1 = self.slow - self.mid
+        z2 = self.mid - self.sm
+        z3 = float(side)
+        z4 = self.med - self.mid
+        self.hist.append((self.mid, (z0, z1, z2, z3, z4)))
+        if t % 20 == 0 and t > 120:
+            batch = self.hist[-100:-80]
+            X = np.array([v for _, v in batch], dtype=np.float64)
+            Y = np.array([self.hist[-20 + i][0] - m for i, (m, _) in enumerate(batch)], dtype=np.float64)
+            np.clip(Y, -35.0, 35.0, out=Y)
+            self.hist = self.hist[-100:]
+            self.xx *= 0.994
+            self.xx += X.T @ X
+            self.xy *= 0.994
+            self.xy += X.T @ Y
+            self.coeffs = np.linalg.solve(self.xx + self.prior, self.xy + self.prhs).tolist()
+
+        c = self.coeffs
+        pred = z0 * c[0] + z1 * c[1] + z2 * c[2] + z3 * c[3] + z4 * c[4]
+        if pred > 14.0: pred = 14.0
+        elif pred < -14.0: pred = -14.0
+        anchor = 0.59 * self.fast + 0.41 * self.slow
+        ref_long = self.mid + 0.58 * pred + 0.42 * (anchor - self.mid + 0.65 * side)
+        if ref_long > anchor + 10.0: ref_long = anchor + 10.0
+        elif ref_long < anchor - 10.0: ref_long = anchor - 10.0
+
+        prev_F = self.F_hat
+        prev_L = self.L_hat
+        self._update_gl_bank(t, best_bid, best_ask, tr_side, tr_px, tr_qty, mine_tr)
+        dF_step = self.F_hat - prev_F
+        dL_step = self.L_hat - prev_L
+        self.f_ema4 += (self.F_hat - self.f_ema4) * _INV_SCALES[0]
+        self.f_ema12 += (self.F_hat - self.f_ema12) * _INV_SCALES[1]
+        self.l_ema12 += (self.L_hat - self.l_ema12) * _INV_SCALES[1]
+        error = self.F_hat + 0.14 * self.L_hat - ref_long
+        if error > 32.0: error = 32.0
+        elif error < -32.0: error = -32.0
+        self.aux.append((ref_long, error))
+        if len(self.aux) > 200:
+            prev, signal = self.aux.popleft()
+            self.xx_aux = 0.9996 * self.xx_aux + 6.0 + signal * signal
+            dy = self.mid - prev
+            if dy > 45.0: dy = 45.0
+            elif dy < -45.0: dy = -45.0
+            self.xy_aux = 0.9996 * self.xy_aux + signal * dy
+        aux_b = self.xy_aux / self.xx_aux
+        if aux_b < 0.0: aux_b = 0.0
+        elif aux_b > 0.55: aux_b = 0.55
+        ref_long += aux_b * error
+
+        # --- 2. Fast O(1) rival book subtraction ---
+        rbid = rask = None
+        if bk_bp and bk_ap:
+            rb = _rival_side(bk_bp, bk_bq, lvb); ra = _rival_side(bk_ap, bk_aq, lva)
+            if rb is None or ra is None:      # 180 rival lots not found in the first levels: read the whole book
+                bk_bp, bk_bq, _n1, bk_ap, bk_aq, _n2 = api.book()
+                rb = _rival_side(bk_bp.tolist(), bk_bq.tolist(), lvb, True); ra = _rival_side(bk_ap.tolist(), bk_aq.tolist(), lva, True)
+            rbid, bq0, db0, db1, db2, db3 = rb
+            rask, aq0, da0, da1, da2, da3 = ra
+        has_rb = rbid is not None
+        has_ra = rask is not None
+        if not has_rb:
+            rbid = round(self.mid_r - 2.0); bq0 = 10; db0 = db1 = db2 = db3 = 0.0
+        if not has_ra:
+            rask = round(self.mid_r + 2.0); aq0 = 10; da0 = da1 = da2 = da3 = 0.0
+        dm_r = 0.5 * (rbid + rask) - self.mid_r
+        if dm_r > 5.0: dm_r = 5.0
+        elif dm_r < -5.0: dm_r = -5.0
+        mid_r = self.mid_r + dm_r
+        diff = dm_r
+
+        vol = 0
+        for q, d in zip(tr_qty, tr_side):
+            vol += q * d
+
+        imb0 = 0.5 * (db0 + da0)
+        imb1 = 0.5 * (db1 + da1)
+        imb2 = 0.5 * (db2 + da2)
+        imb3 = 0.5 * (db3 + da3)
+
+        lastprice = float(tr_px[-1]) if side else mid_r
+        spr = float(rask - rbid - 3)
+        if spr > 3.0: spr = 3.0
+        elif spr < -3.0: spr = -3.0
+        pos = int(pos_now)
+
+        f1 = vol * 0.05
+        if f1 > 2.0: f1 = 2.0
+        elif f1 < -2.0: f1 = -2.0
+        f2 = 3.0 if diff > 3.0 else (-3.0 if diff < -3.0 else diff)
+        f8 = lastprice - mid_r
+        if f8 > 4.0: f8 = 4.0
+        elif f8 < -4.0: f8 = -4.0
+        f25 = (bq0 - aq0) / 70.0
+        if f25 > 2.0: f25 = 2.0
+        elif f25 < -2.0: f25 = -2.0
+        signs = self.signs; mids = self.mids
+        s0 = signs[0] * _INV_SQRT_SCALES[0]; s0 = 3.0 if s0 > 3.0 else (-3.0 if s0 < -3.0 else s0)
+        m0s = (mid_r - mids[0]) * _INV_SQRT_SCALES[0]; m0s = 3.0 if m0s > 3.0 else (-3.0 if m0s < -3.0 else m0s)
+        s1 = signs[1] * _INV_SQRT_SCALES[1]; s1 = 3.0 if s1 > 3.0 else (-3.0 if s1 < -3.0 else s1)
+        s2 = signs[2] * _INV_SQRT_SCALES[2]; s2 = 3.0 if s2 > 3.0 else (-3.0 if s2 < -3.0 else s2)
+        F_h = self.F_hat; L_h = self.L_hat
+        f45 = (F_h - mid_r) / 6.0; f45 = 3.0 if f45 > 3.0 else (-3.0 if f45 < -3.0 else f45)
+        y1 = L_h / 15.0; y1 = 3.0 if y1 > 3.0 else (-3.0 if y1 < -3.0 else y1)
+        y2 = dF_step * 2.5; y2 = 3.0 if y2 > 3.0 else (-3.0 if y2 < -3.0 else y2)
+        y3 = (F_h - self.f_ema4) / 1.5; y3 = 3.0 if y3 > 3.0 else (-3.0 if y3 < -3.0 else y3)
+        y4 = dL_step * 1.5; y4 = 3.0 if y4 > 3.0 else (-3.0 if y4 < -3.0 else y4)
+        y5 = (L_h - self.l_ema12) / 3.0; y5 = 3.0 if y5 > 3.0 else (-3.0 if y5 < -3.0 else y5)
+
+        x = (
+            float(side), f1, f2, imb0, imb1, imb2, imb3,
+            float(self.prev_s), f25, s0, m0s,
+            y1,
+            y2,
+            y3,
+            y4,
+            f45, s2,
+            y5,
+            f8, s1,
+            (bq0 - aq0) / (bq0 + aq0 + 10.0),
+            f45 if side * f45 > 0.0 else 0.0,
+        )
+
+        self.prev_s = side
+        signs[0] += side - signs[0] * _INV_SCALES[0]; mids[0] += (mid_r - mids[0]) * _INV_SCALES[0]
+        signs[1] += side - signs[1] * _INV_SCALES[1]; mids[1] += (mid_r - mids[1]) * _INV_SCALES[1]
+        signs[2] += side - signs[2] * _INV_SCALES[2]; mids[2] += (mid_r - mids[2]) * _INV_SCALES[2]
+        mids[3] += (mid_r - mids[3]) * _INV_SCALES[3]
+        self.mid_r = mid_r
+
+        sh_m = self.sh_m; sh_u = self.sh_u
+        if self.sh_len < 22:
+            idx = self.sh_len
+            slot = idx
+            sh_m[idx] = mid_r
+            sh_u[idx] = x
+            self.sh_len = idx + 1
+        else:
+            head = self.sh_head
+            slot = (head + 22) % 23
+            sh_m[slot] = mid_r
+            sh_u[(head + 22) % 23] = x
+            future = (
+                0.25 * sh_m[(head + 4) % 23]
+                + 0.35 * sh_m[(head + 10) % 23]
+                + 0.20 * sh_m[(head + 16) % 23]
+                + 0.20 * mid_r
+            )
+            m0 = sh_m[head]
+            _err = abs(future - self.predicted[head])
+            if _err > 8.0: _err = 8.0
+            self.mae += (_err - self.mae) * 0.00125
+            u0 = sh_u[head]
+            u00 = u0[0]
+            if u00:
+                dv = (future - m0) * u00
+                if dv > 14.0: dv = 14.0
+                elif dv < -14.0: dv = -14.0
+                denom = 350 + t
+                self.impact += (dv - self.impact) / (3000 if denom > 3000 else denom)
+            self.far_y.append(0.25 * sh_m[(head + 4) % 23] + 0.35 * sh_m[(head + 8) % 23] + 0.20 * sh_m[(head + 12) % 23] + 0.20 * sh_m[(head + 20) % 23] - m0)
+            self.u_list.append(u0)
+            self.sh_head = (head + 1) % 23
+            if (t & 31) == 0:
+                ub = np.array(self.u_list, dtype=np.float64)
+                self.u_list.clear()
+                self.w_sh = self.w_fix.copy()
+                ucore = ub[:, :15]
+                self.ac *= 0.9801
+                self.cc *= 0.9801
+                self.ac += self.ac0 + ucore.T @ ucore
+                self.cc += self.cc0 + ucore.T @ np.asarray(self.far_y)
+                self.far_y.clear()
+                core = np.linalg.solve(self.ac, self.cc)
+                self.w_sh[:15] += 0.1904 * core
+                self.w_sh_list = self.w_sh.tolist()
+
+        w = self.w_sh_list
+        dot_sh = sum(map(_MUL, x, w))
+        if dot_sh > 6.0: dot_sh = 6.0
+        elif dot_sh < -6.0: dot_sh = -6.0
+        m_short = mid_r + dot_sh
+        g_d = abs(mid_r - self.g_last); self.g_last = mid_r
+        self.g_mid += (mid_r - self.g_mid) * 0.01
+        self.g_8 += (g_d - self.g_8) * 0.125
+        g_d *= g_d
+        self.g_v += ((100.0 if g_d > 100.0 else g_d) - self.g_v) / 300.0
+        self.predicted[slot] = m_short
+
+        dm_sr = m_short - ref_long
+        if dm_sr > 6.0: dm_sr = 6.0
+        elif dm_sr < -6.0: dm_sr = -6.0
+        ref = ref_long + _SHORT_ALPHA * dm_sr
+
+        if n_my_tr > 0:
+            for d, p, q, agg, oid in mine_tr:
+                if agg:
+                    frac = self.prev_ioc_b if d == 1 else self.prev_ioc_a
+                else:
+                    frac = self._frac_passive(d, p)
+                    if oid in self.stale:
+                        b0, a0 = self.prev_spec_b, self.prev_spec_a
+                        self.prev_spec_b, self.prev_spec_a = self.prior_b, self.prior_a
+                        frac = self._frac_passive(d, p)
+                        self.prev_spec_b, self.prev_spec_a = b0, a0
+                self.part += d * q * frac
+
+        equity = float(cash) + pos * anchor
+        short_pos = round(self.part / _WEIGHT)
+        pos = round((pos - self.part) / _WEIGHT)
+        sig_r = math.sqrt(self.sig2_hat) / 0.70710678
+        if sig_r < 0.80: sig_r = 0.80
+        elif sig_r > 1.30: sig_r = 1.30
+        std_f = math.sqrt(self.var_F)
+        vf_damp = 1.0 - 0.018 * (std_f - 10.0) if std_f > 10.0 else 1.0
+        if vf_damp < 0.72: vf_damp = 0.72
+        lim = ((equity - self.bust_level) / 115.0) * vf_damp
+        if lim < 75.0: lim = 75.0
+        elif lim > 750.0: lim = 750.0
+        self.held += 0.013 * (pos - self.held)
+        inv_s = 500.0 / lim
+        if inv_s < 1.0: inv_s = 1.0
+        var_r = 2.0 * self.sig2_hat
+        if var_r < 1.0: var_r = 1.0
+        elif var_r > 1.85: var_r = 1.85
+        center = ref - (0.0030 * pos + 0.0045 * var_r * self.held) * inv_s
+        f_dev = self.F_hat - mid_r
+        if f_dev > 20.0: f_dev = 20.0
+        elif f_dev < -20.0: f_dev = -20.0
+        merton_score = self.b2_hat / (self.Dsig2_hat + self.var_F + 1.0)
+        short_m = (merton_score - 0.15) / 0.65
+        if short_m < 0.25: short_m = 0.25
+        elif short_m > 1.30: short_m = 1.30
+        off = self.sp * 0.43
+        if off < 1.65: off = 1.65
+        elif off > 4.0: off = 4.0
+        q_raw = lim / 17.5
+        if q_raw < 6.0: q_raw = 6.0
+        elif q_raw > 36.0: q_raw = 36.0
+        qty = round(q_raw)
+        if qty > self.qmax: qty = self.qmax
+
+        bid = round(center - off - 0.24)
+        ask = round(center + off + 0.24)
+        better_bid = round(center - off + 0.20)
+        better_ask = round(center + off - 0.20)
+        if better_bid in lvb: bid = better_bid
+        if better_ask in lva: ask = better_ask
+
+        if has_ra and bid >= rask: bid = rask - 1
+        if has_rb and ask <= rbid: ask = rbid + 1
+        if bid >= ask: bid = ask - 1
+
+        sp_v = abs(mid_r - mids[2]) * 0.25
+        self.speed += ((5.0 if sp_v > 5.0 else sp_v) - self.speed) / 500.0
+        self.still += ((1.0 if diff == 0.0 else 0.0) - self.still) / 100.0
+        ad = diff if diff >= 0.0 else -diff
+        jv = ad - 2.0
+        self.jumps += ((jv * jv if jv > 0.0 else 0.0) - self.jumps) / 150.0
+        d1 = (abs(mid_r - mids[1]) - 19.0) / 14.0
+        if d1 < 0.0: d1 = 0.0
+        elif d1 > 1.0: d1 = 1.0
+        d2 = (self.still - 0.81) * 8.0
+        if d2 < 0.0: d2 = 0.0
+        elif d2 > 1.0: d2 = 1.0
+        d3 = (self.jumps - 0.42) * 2.0
+        if d3 < 0.0: d3 = 0.0
+        elif d3 > 1.0: d3 = 1.0
+        dg = self.danger * 0.997
+        if d1 > dg: dg = d1
+        if d2 > dg: dg = d2
+        if d3 > dg: dg = d3
+        self.danger = dg
+
+        sc = (equity - 47000.0) / 61000.0
+        if sc < 0.22: sc = 0.22
+        elif sc > 1.25: sc = 1.25
+        dg *= 0.6
+        scale = sc * (1.0 - 0.8 * dg)
+        reserve = (equity - 76000.0) / 22000.0
+        if reserve < 0.0: reserve = 0.0
+        elif reserve > 1.0: reserve = 1.0
+        limit = int(600.0 * scale * reserve)
+        eq_b = (equity - 100000.0) / 30000.0
+        if eq_b < 0.0: eq_b = 0.0
+        elif eq_b > 1.0: eq_b = 1.0
+        sv_r = 1.0 + 1.5 * (self.sig2_hat - 0.50) if self.sig2_hat > 0.50 else 1.0
+        if sv_r > 1.8: sv_r = 1.8
+        s2p = self.sig2_hat
+        if s2p < 0.25: s2p = 0.25
+        elif s2p > 1.0: s2p = 1.0
+        fv = m_short - (short_pos + 0.15 * pos) * (0.0035 * sv_r) / scale + 0.7071 / math.sqrt(s2p) * ((0.115 + 0.025 * eq_b + 0.04 * max(0.0, min(1.0, (equity - 120000.0) / 35000.0))) * short_m) * f_dev
+        self.short_held += 0.013 * (short_pos - self.short_held)
+        fv -= (-0.0015) * (short_pos - self.short_held) * sv_r / scale
+        eq_t = (125000.0 - equity) / 35000.0
+        if eq_t > 0.0:
+            if eq_t > 1.0: eq_t = 1.0
+            _vf_f = var_r - 1.0
+            if _vf_f > 1.0: _vf_f = 1.0
+            fv -= (0.0020 + 0.0040 * (dg if dg > _vf_f else _vf_f)) * self.short_held * eq_t
+        fv_d = fv - mids[3]
+        if fv_d > 45.0: fv_d = 45.0
+        elif fv_d < -45.0: fv_d = -45.0
+        fv = mids[3] + fv_d
+
+        # close: positions settle at FV, so quote around F_hat less the gamma-3 charge for the risk still to come
+        left = int(api.T) - t
+        if left < 250:
+            closing = (250.0 - left) / 250.0
+            risk = 3.0 * (self.var_F + left * self.sig2_hat) / (equity if equity > 50000.0 else 50000.0)
+            target = self.F_hat - risk * (short_pos + pos) * _WEIGHT
+            fv += closing * (target - fv)
+            center += closing * (target - center)
+            limit = int(limit * (1.0 + 2.00 * closing))
+            bid = round(center - off - 0.24)
+            ask = round(center + off + 0.24)
+            better_bid = round(center - off + 0.20)
+            better_ask = round(center + off - 0.20)
+            if better_bid in lvb: bid = better_bid
+            if better_ask in lva: ask = better_ask
+
+            if has_ra and bid >= rask: bid = rask - 1
+            if has_rb and ask <= rbid: ask = rbid + 1
+            if bid >= ask: bid = ask - 1
+
+        w_adj = (self.speed - 1.15) * 0.38 + (self.impact - 1.5) * 0.75
+        if w_adj > 0.78: w_adj = 0.78
+        elif w_adj < -0.78: w_adj = -0.78
+        _xw = 1.10 * (sig_r - 1.0) if sig_r > 1.0 else 0.0
+        width = 1.98 + w_adj + dg + _xw
+        lot_r = round((26.0 - 16.0 * dg) * reserve * max(1.0, 0.5 + 0.05 * self.qbar_hat))
+        lot = lot_r if lot_r > 10 else 10
+        edge = 0.22 + 0.42 * dg
+
+        pmin = self.pmin; pmax = self.pmax; max_agg = self.max_agg
+        takes = []
+
+        self.prior_b, self.prior_a = self.prev_spec_b, self.prev_spec_a
+        room_b = int(lim - pos)
+        space_b = limit - short_pos
+        lt_b = int(((center - rask) - 0.10) / 0.006)
+        if lt_b < 0: lt_b = 0
+        else:
+            if lt_b > room_b: lt_b = room_b
+            if lt_b > max_agg: lt_b = max_agg
+            if lt_b < 0: lt_b = 0
+        if m_short < rask - 0.2: lt_b = 0
+        if (fv - rask) >= edge + (0.12 if (lt_b == 0 and self.F_hat < rask) else 0.0):
+            st_b = space_b - lot
+            if st_b > max_agg: st_b = max_agg
+            if st_b < 0: st_b = 0
+        else:
+            st_b = 0
+        tot_b = lt_b + st_b
+        if has_ra and tot_b >= 2:
+            self.prev_ioc_b = st_b / tot_b
+            q_ioc = round(_WEIGHT * tot_b)
+            takes.append(api.buy_ioc(rask, max_agg if q_ioc > max_agg else q_ioc))
+        else:
+            self.prev_ioc_b = 0.5
+
+        # value of a wider or tighter quote per side, in the present state (queue model on recorded days, quotes hit by faster bots counted)
+        g3b = g3a = 0; g_k = 0
+        for p, q in zip(bk_bp, bk_bq):
+            q -= lvb.get(p, 0)
+            if q > 0:
+                g3b += q; g_k += 1
+                if g_k == 3: break
+        g_k = 0
+        for p, q in zip(bk_ap, bk_aq):
+            q -= lva.get(p, 0)
+            if q > 0:
+                g3a += q; g_k += 1
+                if g_k == 3: break
+        g_lb = math.log1p(g3b) - 6.0; g_la = math.log1p(g3a) - 6.0
+        g_sp = abs(mid_r - self.g_mid) * 0.25
+        g_sy = 0.198 + -1.46 * width + 0.176 * (g_sp if g_sp < 5.0 else 5.0) + 1.375 * math.sqrt(self.g_v) + 0.861 * (self.g_8 if self.g_8 < 4.0 else 4.0)
+        g_l = self.L_hat
+        # ask side: an NPC buy; bid side: an NPC sell
+        w_a = g_sy + -0.785 * g_la + 0.319 * g_lb + 0.065 * min(18.0, max(0.0, -g_l - 9.0))
+        w_b = g_sy + -0.785 * g_lb + 0.319 * g_la + 0.065 * min(18.0, max(0.0, g_l - 9.0))
+        w_a = max(0.6, width + max(-1.0, min(1.2, 0.5 * w_a))); w_b = max(0.6, width + max(-1.0, min(1.2, 0.5 * w_b)))
+        other_b = round(fv - w_b - 0.08)
+        other_a = round(fv + w_a + 0.08)
+        keep_b = round(fv - w_b + 0.08)
+        keep_a = round(fv + w_a - 0.08)
+        if keep_b in lvb: other_b = keep_b
+        if keep_a in lva: other_a = keep_a
+        if has_ra and other_b >= rask: other_b = rask - 1
+        if bid > other_b: bid = other_b
+        if room_b > 0:
+            ex_b = 24 * qty
+            ex_b2 = (room_b * 6) // 5
+            cap_lb = room_b + (ex_b if ex_b < ex_b2 else ex_b2)
+        else:
+            cap_lb = 0
+        self.prev_spec_b = (bid, cap_lb, qty, other_b, space_b, lot)
+
+        b_lo = bid - 43 if (bid - 43) < (other_b - 19) else (other_b - 19)
+        b_hi = bid if bid > other_b else other_b
+        if b_lo < pmin: b_lo = pmin
+        if b_hi > pmax: b_hi = pmax
+        b_span = b_hi - b_lo + 1
+        if b_span > 0:
+            tb = [0] * b_span
+            if cap_lb > 0:
+                sz_l = round(qty * _WEIGHT)
+                if sz_l > 0:
+                    nf = cap_lb // qty
+                    if nf > 44: nf = 44
+                    if nf > 0:
+                        i1 = bid - b_lo + 1
+                        i0 = i1 - nf
+                        if i0 < 0: i0 = 0
+                        if i1 > b_span: i1 = b_span
+                        if i1 > i0:
+                            tb[i0:i1] = [sz_l] * (i1 - i0)
+                    if nf < 44:
+                        rem = cap_lb - nf * qty
+                        if rem > 0:
+                            sz_r = round(rem * _WEIGHT)
+                            idx = bid - nf - b_lo
+                            if sz_r > 0 and 0 <= idx < b_span:
+                                tb[idx] += sz_r
+            if space_b > 0:
+                sz_s = round(lot * _WEIGHT)
+                if sz_s > 0:
+                    nf = space_b // lot
+                    if nf > 20: nf = 20
+                    if nf > 0:
+                        i1 = other_b - b_lo + 1
+                        i0 = i1 - nf
+                        if i0 < 0: i0 = 0
+                        if i1 > b_span: i1 = b_span
+                        for k in range(i0, i1):
+                            tb[k] += sz_s
+                    if nf < 20:
+                        rem = space_b - nf * lot
+                        if rem > 0:
+                            sz_r = round(rem * _WEIGHT)
+                            idx = other_b - nf - b_lo
+                            if sz_r > 0 and 0 <= idx < b_span:
+                                tb[idx] += sz_r
+        else:
+            tb = []
+            b_span = 0
+
+        room_a = int(lim + pos)
+        space_a = limit + short_pos
+        lt_a = int(((rbid - center) - 0.10) / 0.006)
+        if lt_a < 0: lt_a = 0
+        else:
+            if lt_a > room_a: lt_a = room_a
+            if lt_a > max_agg: lt_a = max_agg
+            if lt_a < 0: lt_a = 0
+        if m_short > rbid + 0.2: lt_a = 0
+        if (rbid - fv) >= edge + (0.12 if (lt_a == 0 and self.F_hat > rbid) else 0.0):
+            st_a = space_a - lot
+            if st_a > max_agg: st_a = max_agg
+            if st_a < 0: st_a = 0
+        else:
+            st_a = 0
+        tot_a = lt_a + st_a
+        if has_rb and tot_a >= 2:
+            self.prev_ioc_a = st_a / tot_a
+            q_ioc = round(_WEIGHT * tot_a)
+            takes.append(api.sell_ioc(rbid, max_agg if q_ioc > max_agg else q_ioc))
+        else:
+            self.prev_ioc_a = 0.5
+
+        if has_rb and other_a <= rbid: other_a = rbid + 1
+        if ask < other_a: ask = other_a
+        if room_a > 0:
+            ex_a = 24 * qty
+            ex_a2 = (room_a * 6) // 5
+            cap_la = room_a + (ex_a if ex_a < ex_a2 else ex_a2)
+        else:
+            cap_la = 0
+        self.prev_spec_a = (ask, cap_la, qty, other_a, space_a, lot)
+
+        a_lo = ask if ask < other_a else other_a
+        a_hi = ask + 43 if (ask + 43) > (other_a + 19) else (other_a + 19)
+        if a_lo < pmin: a_lo = pmin
+        if a_hi > pmax: a_hi = pmax
+        a_span = a_hi - a_lo + 1
+        if a_span > 0:
+            ta = [0] * a_span
+            if cap_la > 0:
+                sz_l = round(qty * _WEIGHT)
+                if sz_l > 0:
+                    nf = cap_la // qty
+                    if nf > 44: nf = 44
+                    if nf > 0:
+                        i0 = ask - a_lo
+                        i1 = i0 + nf
+                        if i0 < 0: i0 = 0
+                        if i1 > a_span: i1 = a_span
+                        if i1 > i0:
+                            ta[i0:i1] = [sz_l] * (i1 - i0)
+                    if nf < 44:
+                        rem = cap_la - nf * qty
+                        if rem > 0:
+                            sz_r = round(rem * _WEIGHT)
+                            idx = ask + nf - a_lo
+                            if sz_r > 0 and 0 <= idx < a_span:
+                                ta[idx] += sz_r
+            if space_a > 0:
+                sz_s = round(lot * _WEIGHT)
+                if sz_s > 0:
+                    nf = space_a // lot
+                    if nf > 20: nf = 20
+                    if nf > 0:
+                        i0 = other_a - a_lo
+                        i1 = i0 + nf
+                        if i0 < 0: i0 = 0
+                        if i1 > a_span: i1 = a_span
+                        for k in range(i0, i1):
+                            ta[k] += sz_s
+                    if nf < 20:
+                        rem = space_a - nf * lot
+                        if rem > 0:
+                            sz_r = round(rem * _WEIGHT)
+                            idx = other_a + nf - a_lo
+                            if sz_r > 0 and 0 <= idx < a_span:
+                                ta[idx] += sz_r
+        else:
+            ta = []
+            a_span = 0
+
+        ops = []
+        amends = []
+        stale = {}
+        for lv, lo, tg, lo_p, span in ((lvb, lob, tb, b_lo, b_span), (lva, loa, ta, a_lo, a_span)):
+            over = None
+            for p, q in lv.items():
+                idx = p - lo_p
+                if 0 <= idx < span:
+                    missing = tg[idx] - q
+                    if missing >= 0: tg[idx] = missing
+                    elif over is None: over = [p]
+                    else: over.append(p)
+                elif over is None: over = [p]
+                else: over.append(p)
+            if over:
+                for p in over:
+                    idx = p - lo_p
+                    missing = tg[idx] if 0 <= idx < span else 0
+                    d = lo[p]
+                    for oid, q in list(d.items()):
+                        if missing == 0:
+                            ops.append(('cancel', oid)); stale[oid] = True
+                            del own[oid]; del d[oid]; lv[p] -= q
+                        elif q > missing:
+                            amends.append(('amend', oid, missing)); missing = 0
+                        else:
+                            missing -= q
+                    if not d: del lo[p]; del lv[p]
+                    if 0 <= idx < span: tg[idx] = missing
+        open_n = len(own)
+        self.stale = stale
+        self.n_cancel = len(ops)
+        if amends: ops += amends
+        if takes:
+            ops.extend(takes)
+
+        c_lo = center - 4.0
+        c_hi = center + 4.0
+        b_top = b_span - 1
+        kept_b = lvb; kept_a = lva
+        new = [(b_top - i, 0, q, b_lo + i) for i, q in enumerate(tb) if q >= 10 and (b_lo + i not in kept_b or c_lo < b_lo + i < c_hi)]
+        new += [(i, 1, q, a_lo + i) for i, q in enumerate(ta) if q >= 10 and (a_lo + i not in kept_a or c_lo < a_lo + i < c_hi)]
+        if new:
+            new.sort()
+            max_open = self.max_open
+            kept = None
+            for k, is_ask, q, p in new:
+                if open_n < max_open:
+                    ops.append(('sell' if is_ask else 'buy', p, q)); open_n += 1
+                elif (p - rask if is_ask else rbid - p) <= 6:
+                    if kept is None:
+                        kept = sorted((rbid - o[1] if o[0] == 1 else o[1] - rask, oid) for oid, o in own.items())
+                    if kept and kept[-1][0] >= 16:
+                        eo = kept.pop()[1]
+                        ops.append(('cancel', eo)); stale[eo] = True
+                        o = own[eo]
+                        if o[0] == 1: self._drop(eo, own, lvb, lob, o[1])
+                        else: self._drop(eo, own, lva, loa, o[1])
+                        ops.append(('sell' if is_ask else 'buy', p, q))
+
+        if len(ops) > self.max_ops:
+            ops = ops[: self.max_ops]
+        self.may_self = bool(takes) or (b_span > 0 and a_span > 0 and b_hi >= a_lo)
+        self.sent = ops
+        return ops

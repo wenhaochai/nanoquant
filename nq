@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# ./nq play | arena | swarm | select | check
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -x "$ROOT/contest/.venv/bin/python" ] || { echo "run ./setup.sh first" >&2; exit 1; }
+PYTHONPATH="$ROOT" exec "$ROOT/contest/.venv/bin/python" -m nanoquant "$@"

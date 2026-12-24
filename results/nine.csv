@@ -1,0 +1,10 @@
+bot,model,from,mixed_400_days,mixed_low,mixed_high,mixed_busts,strong_500_days,strong_low,strong_high,strong_busts
+giveway,Claude Opus 5.6,"swarm, season 21",63.4,57.3,70.0,0,10.7,8.3,12.9,0
+smalllot,Claude Opus 5.6,"swarm, season 13",43.8,40.0,48.0,0,17.7,15.4,19.6,0
+evenstance,Claude Opus 5.6,"swarm, season 15",52.5,48.2,57.2,0,11.8,9.6,13.9,0
+lotstance,Claude Opus 5.6,"swarm, season 15",52.6,46.9,58.2,0,11.6,8.3,14.4,0
+opentilt,Claude Opus 5.6,"swarm, season 15",49.2,42.9,55.6,0,7.6,4.5,10.3,0
+softroom,Claude Opus 5.6,"swarm, season 14",40.0,33.6,46.8,0,9.9,5.7,13.5,0
+touchdepth,GPT-6.3 Astra,"swarm, season 12",40.4,35.4,45.5,0,9.4,7.0,12.0,0
+arena-opus,Claude Opus 5.6,"arena, round 16",41.1,35.3,46.8,0,9.3,6.8,11.7,0
+arena-astra,GPT-6.3 Astra,"arena, round 16",41.7,36.6,46.9,0,-5.5,-7.3,-3.6,0

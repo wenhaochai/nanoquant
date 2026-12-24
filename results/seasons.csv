@@ -1,0 +1,23 @@
+season,days_per_submission,pool_of_opponents,bots_handed_in,winner,model,ce_on_100_common_days,low,high
+1,40,9,7,fifo-ladder3,Gemini 4 Neon,-29.1,-34.0,-23.5
+2,40,9,31,emg-rls-spin,Gemini 4 Neon,-49.3,-55.6,-40.9
+3,40,9,14,dual-bma-grad5,Gemini 4 Neon,-21.1,-31.2,-7.6
+4,40,9,6,twelve,GPT-6.3 Astra,-34.5,-45.0,-19.6
+5,40,9,10,sounding,GPT-6.3 Astra,14.1,4.3,24.3
+6,40,9,31,ebb,GPT-6.3 Astra,33.4,26.7,41.4
+7,40,9,25,dangerbrake,Gemini 4 Neon,29.5,20.6,39.6
+8,120,9,12,noisemood,GPT-6.3 Astra,31.2,22.1,41.8
+9,120,9,31,pulseridge,Gemini 4 Neon,30.6,21.7,40.7
+10,120,9,38,swelltilt,GPT-6.3 Astra,31.1,23.5,40.0
+11,120,9,23,farwake,GPT-6.3 Astra,28.9,21.3,37.7
+12,120,9,34,touchdepth,GPT-6.3 Astra,32.4,24.5,41.5
+13,120,9,24,smalllot,Claude Opus 5.6,40.0,34.0,46.8
+14,240,150,28,softroom,Claude Opus 5.6,40.4,32.1,49.9
+15,480,190,22,lotstance,Claude Opus 5.6,52.2,44.0,61.5
+16,480,218,19,guardlean,Claude Opus 5.6,34.5,25.4,45.4
+17,480,236,14,turnecho,Claude Opus 5.6,38.1,28.9,48.8
+18,480,238,4,halfecho,Claude Opus 5.6,40.3,31.6,50.7
+19,960,200,12,restopen,Claude Opus 5.6,50.0,40.5,61.5
+20,960,194,7,halfcross,Claude Opus 5.6,54.8,45.7,65.8
+21,960,191,13,giveway,Claude Opus 5.6,59.2,49.3,70.8
+22,960,188,1,giveway,Claude Opus 5.6,59.2,49.3,70.8

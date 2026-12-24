@@ -1,0 +1,21 @@
+# Two stand-in agents and a stand-in referee, two short seasons: about five minutes.
+seasons = 2
+quiet_hours = 0.02
+days = 10
+steps = 1000
+leaders = 3
+replay_days = 10
+cores = 2
+workers = 8
+session_minutes = 2
+rivals = "bots/nine/*.py"
+practice = "bots/nine/*.py"
+referee = { command = ["python3", "{root}/tests/fake_agent.py"] }
+
+[[agents]]
+name = "fake1"
+command = ["python3", "{root}/tests/fake_agent.py"]
+
+[[agents]]
+name = "fake2"
+command = ["python3", "{root}/tests/fake_agent.py"]

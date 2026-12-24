@@ -1,0 +1,22 @@
+# An arena in the form of ours: every model writes for 60 minutes a round, on 16 cores of its own; then every bot plays
+# 1,000 days. Add one [[players]] block for each model. Any command-line agent works that reads its prompt from the
+# standard input and works in the current folder.
+rounds = 16
+minutes = 60
+cores = 16          # for a player's own tests
+days = 1000         # scored days for every bot
+
+[[players]]
+name = "Claude"
+command = ["claude", "-p", "--dangerously-skip-permissions"]
+keep = ["~/.claude", "~/.claude.json"]
+
+[[players]]
+name = "Codex"
+command = ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "-"]
+keep = ["~/.codex"]
+
+[[players]]
+name = "Gemini"
+command = ["gemini", "--yolo"]
+keep = ["~/.gemini"]

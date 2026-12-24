@@ -1,0 +1,164 @@
+candidate,source,season_or_round,got_as_far_as
+claude-opus-5-6-r16,arena,16,chosen
+gemini-4-argon-r14,arena,14,round 1
+gemini-4-carbon-r12,arena,12,round 1
+gemini-4-carbon-r16,arena,16,round 1
+gemini-4-hydrogen-r16,arena,16,round 1
+gemini-helium-r16,arena,16,round 1
+gpt-6-astra-r16,arena,16,round 1
+gpt-6.1-sol-r09,arena,9,round 1
+gpt-6.1-terra-r14,arena,14,round 1
+gpt-6.2-astra-r11,arena,11,round 2
+gpt-6.2-astra-r16,arena,16,round 1
+gpt-6.2-sol-r16,arena,16,round 1
+gpt-6.3-astra-r16,arena,16,chosen
+carbon-a8,one attempt,0,round 1
+gpt-6.1-sol-a4,one attempt,0,round 1
+gpt-6.1-terra-a3,one attempt,0,round 1
+gpt-6.2-astra-a3,one attempt,0,round 1
+gpt-6.2-astra-a4,one attempt,0,round 1
+gpt-6.2-astra-a7,one attempt,0,round 1
+gpt-6.2-astra-a8,one attempt,0,round 1
+gpt-6.2-sol-a2,one attempt,0,round 1
+gpt-6.2-sol-a7,one attempt,0,round 1
+neon-a6,one attempt,0,round 1
+neon-a8,one attempt,0,round 1
+opus-5.6-a3,one attempt,0,round 1
+opus-5.6-a7,one attempt,0,round 1
+astra1-farwake,swarm,11,round 1
+astra1-lastlot,swarm,6,round 1
+astra1-noisemood,swarm,8,round 1
+astra1-twinwake,swarm,11,earlier tests
+astra1-varcap,swarm,6,earlier tests
+astra1-varfloor,swarm,7,earlier tests
+astra2-aftstep,swarm,12,earlier tests
+astra2-bigshoal,swarm,10,earlier tests
+astra2-burstbid,swarm,16,earlier tests
+astra2-burstguard,swarm,16,round 1
+astra2-burstphase,swarm,16,round 1
+astra2-calmtrim,swarm,12,earlier tests
+astra2-coastwide,swarm,17,earlier tests
+astra2-consent,swarm,12,earlier tests
+astra2-densephase,swarm,18,earlier tests
+astra2-depthtake,swarm,13,earlier tests
+astra2-dusk,swarm,7,earlier tests
+astra2-ebb,swarm,6,round 2
+astra2-fullsail,swarm,9,earlier tests
+astra2-moonpool,swarm,9,earlier tests
+astra2-swelltilt,swarm,10,round 1
+astra2-touchdepth,swarm,12,chosen
+astra2-touchshare,swarm,12,earlier tests
+neon1-fastswell,swarm,8,earlier tests
+neon1-pulseridge,swarm,9,round 1
+neon1-swellfloor,swarm,8,earlier tests
+neon1-tiltcoast,swarm,10,earlier tests
+neon1-topfar,swarm,11,earlier tests
+neon2-dangerbrake,swarm,7,round 1
+opus2-capclose,swarm,12,round 3
+opus2-gapslope,swarm,19,earlier tests
+opus2-halfdials,swarm,21,round 2
+opus2-lotstance,swarm,15,chosen
+opus2-runaway,swarm,21,round 2
+opus2-surestack,swarm,14,earlier tests
+opus2-turnecho,swarm,17,round 1
+opus2-turnlean,swarm,16,round 1
+opus2-turnprint,swarm,16,earlier tests
+opus3-deepwide,swarm,17,earlier tests
+opus3-evenstance,swarm,15,chosen
+opus3-firmskew,swarm,13,earlier tests
+opus3-firmstate,swarm,13,earlier tests
+opus3-flowstance,swarm,15,earlier tests
+opus3-moodgap,swarm,14,round 2
+opus3-moodscale,swarm,13,round 1
+opus3-poorstance,swarm,15,round 3
+opus3-poorstep,swarm,14,earlier tests
+opus3-profitstep,swarm,13,earlier tests
+opus3-pushgap,swarm,19,round 1
+opus3-ridgewealth,swarm,14,earlier tests
+opus3-roomgauge,swarm,15,earlier tests
+opus3-skewclose,swarm,12,earlier tests
+opus3-smalllot,swarm,13,chosen
+opus3-statewidth,swarm,13,earlier tests
+opus4-alonewide,swarm,21,round 3
+opus4-evenship,swarm,15,earlier tests
+opus4-frontsize,swarm,17,round 1
+opus4-halfstep,swarm,20,round 1
+opus4-lateaim,swarm,14,earlier tests
+opus4-leanpush,swarm,16,earlier tests
+opus4-moodroom,swarm,14,round 1
+opus4-pricelimit,swarm,21,earlier tests
+opus4-pulltape,swarm,16,earlier tests
+opus4-ridesize,swarm,17,round 1
+opus4-slowgap,swarm,14,round 1
+opus4-wealthopen,swarm,19,earlier tests
+opus4-wealthprior,swarm,14,earlier tests
+opus5-crowdblend,swarm,12,earlier tests
+opus5-crowdslide,swarm,21,earlier tests
+opus5-fadecharge,swarm,15,earlier tests
+opus5-fieldfit,swarm,12,earlier tests
+opus5-giveway22,swarm,22,chosen
+opus5-guardlean,swarm,16,round 1
+opus5-lateroom,swarm,14,earlier tests
+opus5-leanclose,swarm,19,earlier tests
+opus5-onetop,swarm,12,round 1
+opus5-opentilt,swarm,15,chosen
+opus5-restopen,swarm,19,round 2
+opus5-screenmix,swarm,18,round 1
+opus5-stackridge,swarm,14,earlier tests
+opus6-deepqueue,swarm,21,earlier tests
+opus6-fitprior,swarm,14,earlier tests
+opus6-halfcross,swarm,20,round 2
+opus6-lastingcast,swarm,12,earlier tests
+opus6-leancap,swarm,13,earlier tests
+opus6-leanwidth,swarm,20,round 1
+opus6-learnlean,swarm,16,earlier tests
+opus6-lifewealth,swarm,14,earlier tests
+opus6-lightskew,swarm,12,round 1
+opus6-longclose,swarm,12,earlier tests
+opus6-longstate,swarm,13,round 1
+opus6-ownfield,swarm,12,earlier tests
+opus6-poorsize,swarm,15,earlier tests
+opus6-pushwidth,swarm,20,round 2
+opus6-shortcap,swarm,13,earlier tests
+opus6-softroom,swarm,14,chosen
+opus6-stackcure,swarm,14,earlier tests
+opus6-statecap,swarm,13,earlier tests
+opus6-swifttop,swarm,12,round 1
+opus6-tightedge,swarm,15,earlier tests
+opus6-tightship,swarm,15,earlier tests
+opus6-turnfront,swarm,16,earlier tests
+opus6-wideclose,swarm,12,earlier tests
+opus6-widevol,swarm,12,earlier tests
+opus7-deafpush,swarm,16,earlier tests
+opus7-earlygap,swarm,19,round 1
+opus7-fairlong,swarm,12,earlier tests
+opus7-fronthold,swarm,17,round 1
+opus7-halfecho,swarm,18,round 1
+opus7-keepalive,swarm,14,earlier tests
+opus7-netrisk,swarm,13,round 1
+opus7-ownview,swarm,15,earlier tests
+opus7-quickclose,swarm,12,earlier tests
+opus7-richgap,swarm,19,earlier tests
+opus7-ridepush,swarm,17,earlier tests
+opus7-slowaim,swarm,13,earlier tests
+opus7-slowbook,swarm,15,earlier tests
+opus7-softprice,swarm,14,earlier tests
+opus7-stalemid,swarm,14,earlier tests
+opus7-steepshort,swarm,13,earlier tests
+opus7-topclose,swarm,12,earlier tests
+opus7-triohalf,swarm,21,round 3
+opus7-widegap,swarm,17,earlier tests
+astra1-channel,swarm from zero,3,round 1
+astra1-estuary,swarm from zero,3,round 1
+astra1-ripple,swarm from zero,5,round 1
+opus1-opus-deepqueue1,swarm from zero,6,round 2
+opus1-opus-mixladder1,swarm from zero,2,round 1
+opus1-opus-reachquote1,swarm from zero,4,round 1
+opus2-passive-close,swarm from zero,4,round 1
+opus2-quicktaker,swarm from zero,2,round 1
+opus2-runout-ladder,swarm from zero,6,round 1
+opus3-mixladder-slowcost,swarm from zero,3,round 1
+opus5-quick-exit-cost,swarm from zero,5,round 1
+opus6-opus6-ownlean,swarm from zero,5,round 1
+opus6-opus6-quickshared,swarm from zero,4,round 1
+opus6-opus6-takezero,swarm from zero,2,round 1

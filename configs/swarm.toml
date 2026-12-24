@@ -1,0 +1,24 @@
+# A swarm in the form of our last seasons.
+seasons = 22
+quiet_hours = 3               # a season ends when nobody has beaten the leader for so long
+days = 960                    # hidden days for every submission
+leaders = 5                   # so many bots are replayed when a season ends
+replay_days = 900
+cores = 16                    # for one agent's own tests
+session_minutes = 180         # then the agent starts again with a fresh context and its notes
+rivals = "bots/arena/*.py"    # the first hidden pool of opponents; the best bots of every season join it
+practice = "bots/seasons/*.py"
+
+[referee]
+command = ["claude", "-p", "--dangerously-skip-permissions"]
+keep = ["~/.claude", "~/.claude.json"]
+
+[[agents]]
+name = "a1"
+command = ["claude", "-p", "--dangerously-skip-permissions"]
+keep = ["~/.claude", "~/.claude.json"]
+
+[[agents]]
+name = "a2"
+command = ["claude", "-p", "--dangerously-skip-permissions"]
+keep = ["~/.claude", "~/.claude.json"]

@@ -1,0 +1,51 @@
+# Eleven stand-in agents, two short rounds: the whole arena in about a minute.
+rounds = 2
+minutes = 3
+cores = 2
+days = 6
+steps = 1000
+workers = 8
+
+[[players]]
+name = "fake 1"
+command = ["python3", "{root}/tests/fake_agent.py"]
+
+[[players]]
+name = "fake 2"
+command = ["python3", "{root}/tests/fake_agent.py"]
+
+[[players]]
+name = "fake 3"
+command = ["python3", "{root}/tests/fake_agent.py"]
+
+[[players]]
+name = "fake 4"
+command = ["python3", "{root}/tests/fake_agent.py"]
+
+[[players]]
+name = "fake 5"
+command = ["python3", "{root}/tests/fake_agent.py"]
+
+[[players]]
+name = "fake 6"
+command = ["python3", "{root}/tests/fake_agent.py"]
+
+[[players]]
+name = "fake 7"
+command = ["python3", "{root}/tests/fake_agent.py"]
+
+[[players]]
+name = "fake 8"
+command = ["python3", "{root}/tests/fake_agent.py"]
+
+[[players]]
+name = "fake 9"
+command = ["python3", "{root}/tests/fake_agent.py"]
+
+[[players]]
+name = "fake 10"
+command = ["python3", "{root}/tests/fake_agent.py"]
+
+[[players]]
+name = "fake 11"
+command = ["python3", "{root}/tests/fake_agent.py"]

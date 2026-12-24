@@ -1,0 +1,4 @@
+runs/
+contest/
+__pycache__/
+*.pyc
