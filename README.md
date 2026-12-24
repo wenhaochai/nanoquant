@@ -80,3 +80,7 @@ The agents' programs run with their own permission checks off, inside the sandbo
 ## Thanks
 
 To the author of [Bot Trading](https://github.com/ShangZhou0817/bot-trading), whose engine and rules this project is built on. The engine is not part of this repo; `setup.sh` fetches it.
+
+## License
+
+[MIT](LICENSE). It does not cover the contest's engine and example bot, which are not ours. Some bots in `bots/arena`, `bots/first_attempts` and `bots/second_round` start from that example bot and still contain parts of it.

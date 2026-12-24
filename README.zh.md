@@ -80,3 +80,7 @@ agent 的程序在沙箱里运行，它自己的权限检查是关掉的。它�
 ## 致谢
 
 感谢 [Bot Trading](https://github.com/ShangZhou0817/bot-trading) 的作者，这个项目建立在这个比赛的引擎和规则之上。引擎不在这个 repo 里，由 `setup.sh` 下载。
+
+## 许可证
+
+[MIT](LICENSE)。它不包括比赛的引擎和示例 bot，那不是我们的代码。`bots/arena`、`bots/first_attempts` 和 `bots/second_round` 里有些 bot 是从示例 bot 改起的，还保留着其中一部分代码。
