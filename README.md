@@ -31,7 +31,7 @@ A bot is one file with a class `Bot`; `contest/examples/baseline.py` is a simple
 
 Brackets are 95% intervals. No bot of the nine went bust on these 900 days. At tables of nine copies of the contest's example bot, `touchdepth` went bust on 1 of 200 days.
 
-The nine will play a quantitative trader who writes a policy by hand. The result will be added here.
+The nine play a professional quantitative trader. The result will be added here.
 
 ## Part 1: the arena
 
