@@ -67,6 +67,7 @@
 | `nanoquant/box.py`、`check.py`、`desk.py` | 沙箱，bot 代码的检查，以及和看不到代码的对手做测试 |
 | `prompts/` | 给模型的说明 |
 | `bots/nine`、`bots/arena`、`bots/seasons` | 九个 bot；30 个模型各自最后的 bot；每一季的冠军 |
+| `bots/first_attempts`、`bots/second_round` | 最早的实验里的 bot，那时每个模型独自写，只写一次或两次 |
 | `results/` | arena、swarm 和挑选的全部成绩，CSV 格式 |
 | `tests/run.sh` | 不用模型，用替身 agent 把全部流程跑一遍，约六分钟 |
 

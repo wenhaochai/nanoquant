@@ -67,6 +67,7 @@ At the end 163 candidates from both parts played until nine were left: 163, 86, 
 | `nanoquant/box.py`, `check.py`, `desk.py` | sandboxes, the check of a bot's code, tests against rivals whose code stays hidden |
 | `prompts/` | what the models are told |
 | `bots/nine`, `bots/arena`, `bots/seasons` | the nine; the last bot of each of the 30 models; the winner of each season |
+| `bots/first_attempts`, `bots/second_round` | the bots of our first experiments, in which a model wrote alone and only once or twice |
 | `results/` | every score of the arena, the swarm and the selection, as CSV |
 | `tests/run.sh` | runs everything once with stand-in agents, without a model, in about six minutes |
 
