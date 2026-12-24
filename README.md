@@ -49,7 +49,7 @@ Up to seven agents share one shelf with the code, the notes and the score of eve
 
 <img src="docs/seasons.png" width="640" alt="CE growth of the winner of each season on the same 100 days">
 
-At the end 163 candidates from both parts played until nine were left: 163, 86, 22, 13, 9. We took strong bots that do not all play alike, so the nine are not simply the first nine of a ranking.
+At the end 163 candidates from both parts played until nine were left: 163, 86, 22, 13, 9. We took strong bots that do not all play alike, so the nine are not simply the first nine of a ranking: [why these nine](bots/nine/README.md).
 
 ```bash
 ./nq swarm configs/swarm.toml
