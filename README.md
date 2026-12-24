@@ -31,7 +31,22 @@ A bot is one file with a class `Bot`; `contest/examples/baseline.py` is a simple
 
 Brackets are 95% intervals. No bot of the nine went bust on these 900 days. At tables of nine copies of the contest's example bot, `touchdepth` went bust on 1 of 200 days.
 
-The nine play a professional quantitative trader. The result will be added here.
+The nine played a professional quantitative trader, all ten at one table for 1,000 days. The best bot and the human tie.
+
+| Rank | Seat | CE growth | Mean return |
+| --- | --- | --- | --- |
+| 1 | `smalllot` | +17.9% [+16.5, +19.3] | +24.2% [+22.7, +25.8] |
+| 2 | human | +17.6% [+15.5, +19.6] | +34.0% [+30.8, +37.3] |
+| 3 | `giveway` | +12.0% [+10.5, +13.6] | +20.5% [+18.7, +22.3] |
+| 4 | `lotstance` | +11.5% [+9.6, +13.5] | +21.2% [+19.5, +22.9] |
+| 5 | `evenstance` | +10.8% [+9.5, +12.2] | +16.5% [+15.1, +17.8] |
+| 6 | `softroom` | +9.0% [+6.8, +11.2] | +23.4% [+21.1, +25.7] |
+| 7 | `touchdepth` | +8.4% [+6.6, +10.2] | +20.5% [+18.5, +22.7] |
+| 8 | `arena-opus` | +7.6% [+5.8, +9.4] | +17.7% [+15.9, +19.5] |
+| 9 | `opentilt` | +5.3% [+3.2, +7.4] | +16.7% [+14.8, +18.6] |
+| 10 | `arena-astra` | −5.6% [−6.9, −4.3] | +2.6% [+1.0, +4.3] |
+
+Brackets are 95% intervals. No seat went bust. The story is in the [blog post](https://wenhaochai.com/blogs/nanoquant.html).
 
 ## Part 1: the arena
 
